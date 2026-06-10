@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>関ヶ原の戦い シミュレーション</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Hiragino Mincho ProN", "Yu Mincho", serif;
+    background: #1a1612; color: #e8e0d0;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100vh; padding: 12px;
+  }
+  h1 { font-size: 22px; letter-spacing: 8px; margin: 4px 0 10px; color: #d4c590; }
+  #container { display: flex; gap: 12px; }
+  #map { background: #c8bd9a; border: 3px solid #5a4a30; border-radius: 4px; cursor: pointer; }
+  #sidebar {
+    width: 300px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .panel {
+    background: #2a241c; border: 1px solid #5a4a30; border-radius: 4px; padding: 10px;
+  }
+  #clock { font-size: 26px; text-align: center; color: #d4c590; }
+  #turnInfo { text-align: center; font-size: 13px; color: #a89878; }
+  button {
+    font-family: inherit; font-size: 14px; padding: 8px 10px; width: 100%;
+    background: #4a3a24; color: #e8e0d0; border: 1px solid #8a7345;
+    border-radius: 4px; cursor: pointer; margin-top: 6px;
+  }
+  button:hover:not(:disabled) { background: #6a522f; }
+  button:disabled { opacity: 0.35; cursor: default; }
+  #log {
+    height: 270px; overflow-y: auto; font-size: 12px; line-height: 1.7;
+  }
+  #log div { border-bottom: 1px dotted #4a3a24; padding: 2px 0; }
+  .lt { color: #8a7a5a; margin-right: 4px; }
+  .le { color: #e07060; } .lw { color: #70a0e0; } .lx { color: #e0c060; font-weight: bold; }
+  #selInfo { font-size: 13px; min-height: 60px; line-height: 1.6; }
+  #overlay {
+    position: fixed; inset: 0; background: rgba(10,8,5,0.88);
+    display: flex; align-items: center; justify-content: center; z-index: 10;
+  }
+  #overlayBox {
+    background: #2a241c; border: 2px solid #8a7345; border-radius: 6px;
+    padding: 36px 48px; text-align: center; max-width: 560px;
+  }
+  #overlayBox h2 { color: #d4c590; font-size: 28px; letter-spacing: 6px; margin-bottom: 18px; }
+  #overlayBox p { line-height: 1.9; font-size: 14px; margin-bottom: 14px; }
+  .sideBtn { font-size: 17px; padding: 14px; margin-top: 10px; }
+  .hint { font-size: 12px; color: #a89878; line-height: 1.7; }
+</style>
+</head>
+<body>
+<h1>関ヶ原の戦い</h1>
+<div id="container">
+  <canvas id="map" width="920" height="640"></canvas>
+  <div id="sidebar">
+    <div class="panel">
+      <div id="clock">--:--</div>
+      <div id="turnInfo">慶長5年9月15日</div>
+    </div>
+    <div class="panel" id="selInfo">部隊を選択してください</div>
+    <div class="panel">
+      <button id="btnTurn">ターン進行 ▶</button>
+      <button id="btnTeppo" style="display:none">問鉄砲を放つ（松尾山へ）</button>
+      <button id="btnShisha" style="display:none">南宮山へ使者を送る</button>
+      <button id="btnAuto" style="display:none">自動再生 ▶▶</button>
+    </div>
+    <div class="panel"><div id="log"></div></div>
+  </div>
+</div>
+
+<div id="overlay">
+  <div id="overlayBox">
+    <h2>関ヶ原の戦い</h2>
+    <p>慶長5年9月15日 早朝。霧の晴れた関ヶ原に、天下分け目の決戦の火蓋が切られようとしている。<br>あなたはどちらの軍を率いますか？</p>
+    <button class="sideBtn" onclick="startGame('E')">徳川家康（東軍 約7万4千）を率いる</button>
+    <button class="sideBtn" onclick="startGame('W')">石田三成（西軍 約8万2千）を率いる</button>
+    <button class="sideBtn" onclick="startGame(null)">観戦モード（自動シミュレーション）</button>
+    <p class="hint" style="margin-top:16px">自軍の部隊をクリックして選択 → 地点をクリックで移動、敵部隊をクリックで攻撃目標を指定。<br>「ターン進行」で30分が経過します。小早川秀秋の去就、南宮山の毛利勢の動向が勝敗を分けます。</p>
+  </div>
+</div>
+
+<script>
+'use strict';
+const cv = document.getElementById('map');
+const ctx = cv.getContext('2d');
+const logEl = document.getElementById('log');
+
+// ---- 部隊データ（兵力は通説に基づく概数） ----
+function makeUnits() {
+  return [
+    // 西軍
+    u('mitsunari','石田三成','W',6000,150,115,{hq:true}),
+    u('shimazu','島津義弘','W',1600,235,195,{atkBonus:1.6}),
+    u('konishi','小西行長','W',4000,205,265),
+    u('ukita','宇喜多秀家','W',17000,255,345),
+    u('otani','大谷吉継','W',2500,225,460,{atkBonus:1.3}),
+    u('kobayakawa','小早川秀秋','W',15600,270,565,{wait:'matsuo'}),
+    u('wakisaka','脇坂安治ら','W',4200,340,535,{wait:'matsuo'}),
+    u('mori','毛利秀元','W',15000,760,555,{wait:'nangu'}),
+    u('chosokabe','長宗我部盛親','W',6600,830,590,{wait:'nangu'}),
+    u('kikkawa','吉川広家','W',3000,695,545,{wait:'never'}),
+    // 東軍
+    u('ieyasu','徳川家康','E',30000,720,295,{hq:true}),
+    u('fukushima','福島正則','E',6000,420,400,{atkBonus:1.2}),
+    u('kuroda','黒田長政','E',5400,430,130),
+    u('hosokawa','細川忠興','E',5000,455,175),
+    u('kato','加藤嘉明','E',3000,475,240),
+    u('tanaka','田中吉政','E',3000,400,205),
+    u('todo','藤堂高虎・京極高知','E',5500,455,470),
+    u('ii','井伊直政・松平忠吉','E',6600,490,330),
+    u('honda','本多忠勝','E',500,530,380,{atkBonus:2.0}),
+  ];
+  function u(id,name,side,troops,x,y,opt) {
+    opt = opt || {};
+    return {
+      id, name, side, troops, init: troops, x, y,
+      morale: 100, hq: !!opt.hq, wait: opt.wait || null,
+      atkBonus: opt.atkBonus || 1, routed: false,
+      order: null, // {type:'move',x,y} | {type:'attack',target}
+    };
+  }
+}
+
+// ---- 状態 ----
+let units, time, turn, playerSide, selected, gameOver, autoTimer;
+let teppoUsed, kobaDecided, nanguActive, shishaUsedThisTurn, shimazuNoted;
+
+function startGame(side) {
+  units = makeUnits();
+  time = 8 * 60; turn = 1; playerSide = side; selected = null;
+  gameOver = false; teppoUsed = false; kobaDecided = false;
+  nanguActive = false; shishaUsedThisTurn = false; shimazuNoted = false;
+  if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+  logEl.innerHTML = '';
+  document.getElementById('overlay').style.display = 'none';
+  document.getElementById('btnTeppo').style.display = side === 'E' ? '' : 'none';
+  document.getElementById('btnShisha').style.display = side === 'W' ? '' : 'none';
+  document.getElementById('btnAuto').style.display = side === null ? '' : 'none';
+  document.getElementById('btnTurn').textContent = side === null ? '次のターン ▶' : 'ターン進行 ▶';
+  addLog('午前8時、霧が晴れた。先鋒・井伊直政隊の発砲により戦端が開かれる！', 'lx');
+  if (side === 'W') addLog('南宮山の毛利勢は動かない。使者を送り参戦を促せ。', 'lw');
+  if (side === 'E') addLog('松尾山の小早川秀秋の去就が不明。問鉄砲で決断を迫れるぞ。', 'le');
+  updateUI(); draw();
+}
+
+// ---- ログ ----
+function addLog(msg, cls) {
+  const d = document.createElement('div');
+  d.innerHTML = '<span class="lt">' + clockStr() + '</span><span class="' + (cls||'') + '">' + msg + '</span>';
+  logEl.appendChild(d);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function clockStr() {
+  return Math.floor(time/60) + ':' + String(time%60).padStart(2,'0');
+}
+
+// ---- ターン進行 ----
+function nextTurn() {
+  if (gameOver) return;
+  shishaUsedThisTurn = false;
+  const acting = units.filter(v => !v.routed && !v.wait);
+
+  // AI命令（プレイヤー側以外、または観戦モード）
+  for (const v of acting) {
+    if (v.side !== playerSide) aiOrder(v);
+    // プレイヤー側で命令なしの部隊もAIに任せる
+    else if (!v.order) aiOrder(v);
+  }
+
+  // 移動
+  for (const v of acting) {
+    let tx = null, ty = null;
+    if (v.order && v.order.type === 'attack') {
+      const t = v.order.target;
+      if (t.routed) { v.order = null; continue; }
+      const d = dist(v, t);
+      if (d > 42) { tx = t.x; ty = t.y; }
+    } else if (v.order && v.order.type === 'move') {
+      tx = v.order.x; ty = v.order.y;
+      if (dist(v, {x:tx,y:ty}) < 8) v.order = null;
+    }
+    if (tx !== null) {
+      const d = dist(v, {x:tx,y:ty});
+      const sp = Math.min(50, d);
+      v.x += (tx - v.x) / d * sp;
+      v.y += (ty - v.y) / d * sp;
+    }
+  }
+
+  // 戦闘（42px以内の敵対ペア）
+  const dmg = new Map();
+  for (const a of units.filter(v => !v.routed)) {
+    if (a.wait) continue;
+    const foes = units.filter(b => !b.routed && !b.wait && b.side !== a.side && dist(a,b) <= 42);
+    for (const b of foes) {
+      const power = Math.pow(a.troops, 0.92) * 0.055 * (a.morale/100) * a.atkBonus * (0.8 + Math.random()*0.4) / foes.length;
+      dmg.set(b, (dmg.get(b)||0) + power);
+    }
+  }
+  for (const [v, d] of dmg) {
+    v.troops = Math.max(0, Math.round(v.troops - d));
+    v.morale -= d / v.init * 130 + 2;
+    if (v.id === 'shimazu' && !shimazuNoted) {
+      shimazuNoted = true;
+      addLog('島津勢、捨てがまり戦法で猛烈に反撃！', 'lw');
+    }
+  }
+
+  // 潰走判定
+  for (const v of units.filter(v => !v.routed)) {
+    if (v.troops <= v.init * 0.25 || v.morale <= 12) {
+      v.routed = true;
+      addLog(v.name + '隊、潰走！', v.side === 'E' ? 'le' : 'lw');
+      // 友軍士気低下
+      for (const f of units) if (!f.routed && f.side === v.side) f.morale -= v.hq ? 30 : 7;
+    }
+  }
+
+  time += 30; turn++;
+  checkEvents();
+  checkVictory();
+  if (selected && selected.routed) selected = null;
+  updateUI(); draw();
+}
+
+function aiOrder(v) {
+  // 家康本隊は正午まで本陣で待機（敵が近づけば応戦）
+  const nearest = nearestFoe(v);
+  if (!nearest) { v.order = null; return; }
+  if (v.id === 'ieyasu' && time < 12*60 && dist(v, nearest) > 220) { v.order = null; return; }
+  if (v.hq && dist(v, nearest) > 320) { v.order = null; return; } // 大将は深追いしない
+  v.order = { type: 'attack', target: nearest };
+}
+function nearestFoe(v) {
+  let best = null, bd = 1e9;
+  for (const b of units) {
+    if (b.routed || b.side === v.side || b.wait) continue;
+    const d = dist(v, b);
+    if (d < bd) { bd = d; best = b; }
+  }
+  return best;
+}
+function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y) || 0.001; }
+
+// ---- イベント ----
+function checkEvents() {
+  // 小早川の自発的判断（12:30以降、毎ターン判定）
+  if (!kobaDecided && time >= 12*60 + 30) {
+    const r = Math.random();
+    if (r < 0.30) resolveKobayakawa(true, '小早川秀秋、ついに決断！松尾山を駆け下り大谷隊に襲いかかる——寝返りだ！');
+    else if (r < 0.40) resolveKobayakawa(false, '小早川秀秋、西軍として参戦を決断！松尾山を下り東軍側面を突く！');
+  }
+  // 観戦モード：家康が12:00に問鉄砲
+  if (playerSide === null && !teppoUsed && !kobaDecided && time >= 12*60) {
+    teppoUsed = true;
+    addLog('家康、業を煮やして松尾山へ問鉄砲！', 'le');
+    doTeppoRoll();
+  }
+}
+
+function doTeppoRoll() {
+  if (Math.random() < 0.75) {
+    resolveKobayakawa(true, '小早川秀秋、肝を潰して決断！東軍へ寝返り、大谷隊へ突撃！');
+  } else {
+    resolveKobayakawa(false, '小早川秀秋、問鉄砲に激怒！西軍として東軍側面へ突撃を開始！');
+  }
+}
+
+function resolveKobayakawa(betray, msg) {
+  kobaDecided = true;
+  addLog(msg, 'lx');
+  for (const v of units) {
+    if (v.wait === 'matsuo' && !v.routed) {
+      v.wait = null;
+      if (betray) v.side = 'E';
+      v.order = { type: 'attack', target: nearestFoe(v) };
+    }
+  }
+  const hitSide = betray ? 'W' : 'E';
+  for (const v of units) if (!v.routed && v.side === hitSide) v.morale -= betray ? 22 : 12;
+  addLog(betray ? '西軍全軍に動揺が走る…！' : '東軍に衝撃が走る！', betray ? 'lw' : 'le');
+  updateUI();
+}
+
+function tryShisha() {
+  if (shishaUsedThisTurn || nanguActive || gameOver) return;
+  shishaUsedThisTurn = true;
+  if (Math.random() < 0.18) {
+    nanguActive = true;
+    addLog('使者の説得が実った！毛利秀元・長宗我部勢、吉川隊を押しのけ南宮山を下る！', 'lx');
+    for (const v of units) {
+      if (v.wait === 'nangu' && !v.routed) {
+        v.wait = null;
+        v.order = { type: 'attack', target: nearestFoe(v) };
+      }
+    }
+    for (const v of units) if (!v.routed && v.side === 'E') v.morale -= 15;
+  } else {
+    addLog('使者帰還。「吉川広家殿が道を塞ぎ、毛利勢は動けませぬ…」（このターンは再送不可）', 'lw');
+  }
+  updateUI();
+}
+
+// ---- 勝敗 ----
+function checkVictory() {
+  if (gameOver) return;
+  const wHq = units.find(v => v.id === 'mitsunari');
+  const eHq = units.find(v => v.id === 'ieyasu');
+  const wAlive = units.some(v => !v.routed && v.side === 'W' && !v.wait);
+  const eAlive = units.some(v => !v.routed && v.side === 'E' && !v.wait);
+  let winner = null;
+  if (wHq.routed || !wAlive) winner = 'E';
+  else if (eHq.routed || !eAlive) winner = 'W';
+  else if (time >= 18*60) {
+    const wt = units.filter(v=>!v.routed&&v.side==='W'&&!v.wait).reduce((s,v)=>s+v.troops,0);
+    const et = units.filter(v=>!v.routed&&v.side==='E'&&!v.wait).reduce((s,v)=>s+v.troops,0);
+    winner = wt > et ? 'W' : 'E';
+    addLog('日没。残存兵力により決着とする。', 'lx');
+  }
+  if (!winner) return;
+  gameOver = true;
+  if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+  const name = winner === 'E' ? '東軍（徳川方）' : '西軍（石田方）';
+  addLog('【合戦終了】' + name + 'の勝利！', 'lx');
+  let comment;
+  if (winner === 'E') {
+    comment = '史実どおり東軍の勝利。家康はこの後、征夷大将軍となり江戸幕府を開くことになる。';
+  } else {
+    comment = '歴史が変わった！西軍の勝利により、豊臣政権は存続。家康の天下取りの夢はここ関ヶ原に潰えた——。';
+  }
+  const youWon = playerSide && playerSide === winner;
+  setTimeout(() => {
+    const box = document.getElementById('overlayBox');
+    box.innerHTML = '<h2>' + (playerSide ? (youWon ? '勝利' : '敗北') : '合戦終了') + '</h2>'
+      + '<p style="font-size:18px;color:#d4c590">' + name + 'の勝利</p>'
+      + '<p>' + comment + '</p>'
+      + '<p class="hint">決着時刻: ' + clockStr() + '（史実では午後2時頃に大勢が決した）</p>'
+      + '<button class="sideBtn" onclick="location.reload()">もう一度戦う</button>';
+    document.getElementById('overlay').style.display = '';
+  }, 900);
+}
+
+// ---- 入力 ----
+cv.addEventListener('click', e => {
+  if (gameOver || playerSide === null) return;
+  const r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left) * cv.width / r.width;
+  const y = (e.clientY - r.top) * cv.height / r.height;
+  const hit = units.find(v => !v.routed && dist(v, {x,y}) < 24);
+  if (hit && hit.side === playerSide) {
+    if (hit.wait) {
+      selected = null;
+      addLog(hit.name + '隊は動かない。（' + (hit.wait==='matsuo'?'去就を決めかねている':hit.wait==='nangu'?'吉川広家が道を塞いでいる':'戦意なし') + '）', playerSide==='E'?'le':'lw');
+    } else selected = hit;
+  } else if (selected) {
+    if (hit && hit.side !== playerSide && !hit.wait) {
+      selected.order = { type: 'attack', target: hit };
+      addLog(selected.name + '隊 → ' + hit.name + '隊へ攻撃目標を指示', playerSide==='E'?'le':'lw');
+    } else if (!hit) {
+      selected.order = { type: 'move', x, y };
+    }
+  }
+  updateUI(); draw();
+});
+
+document.getElementById('btnTurn').addEventListener('click', nextTurn);
+document.getElementById('btnTeppo').addEventListener('click', () => {
+  if (teppoUsed || kobaDecided || gameOver) return;
+  if (time < 11*60) { addLog('まだ早い。問鉄砲は午前11時以降に。', 'le'); return; }
+  teppoUsed = true;
+  addLog('家康の命により、松尾山へ向け鉄砲を撃ちかける！（問鉄砲）', 'le');
+  doTeppoRoll();
+  updateUI(); draw();
+});
+document.getElementById('btnShisha').addEventListener('click', () => { tryShisha(); });
+document.getElementById('btnAuto').addEventListener('click', () => {
+  if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('btnAuto').textContent = '自動再生 ▶▶'; }
+  else { autoTimer = setInterval(nextTurn, 1100); document.getElementById('btnAuto').textContent = '停止 ⏸'; }
+});
+
+// ---- UI更新 ----
+function updateUI() {
+  document.getElementById('clock').textContent = clockStr();
+  const wt = units.filter(v=>!v.routed&&v.side==='W').reduce((s,v)=>s+v.troops,0);
+  const et = units.filter(v=>!v.routed&&v.side==='E').reduce((s,v)=>s+v.troops,0);
+  document.getElementById('turnInfo').innerHTML =
+    '第' + turn + 'ターン ／ <span class="le">東軍 ' + et.toLocaleString() + '</span> 対 <span class="lw">西軍 ' + wt.toLocaleString() + '</span>';
+  const si = document.getElementById('selInfo');
+  if (selected && !selected.routed) {
+    si.innerHTML = '<b>' + selected.name + '隊</b>（' + (selected.side==='E'?'東軍':'西軍') + '）<br>'
+      + '兵力: ' + selected.troops.toLocaleString() + ' ／ 士気: ' + Math.max(0,Math.round(selected.morale))
+      + '<br>命令: ' + (selected.order ? (selected.order.type==='attack' ? selected.order.target.name + '隊へ攻撃' : '移動中') : 'なし（自動判断）');
+  } else {
+    si.textContent = playerSide ? '部隊を選択してください' : '観戦モード';
+  }
+  const teppoBtn = document.getElementById('btnTeppo');
+  teppoBtn.disabled = teppoUsed || kobaDecided;
+  const shishaBtn = document.getElementById('btnShisha');
+  shishaBtn.disabled = shishaUsedThisTurn || nanguActive;
+  if (nanguActive) shishaBtn.textContent = '毛利勢 参戦中';
+}
+
+// ---- 描画 ----
+function draw() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  // 地形
+  mountain(120, 90, 90, '笹尾山');
+  mountain(255, 590, 120, '松尾山');
+  mountain(790, 590, 130, '南宮山');
+  mountain(760, 250, 80, '桃配山');
+  // 街道
+  ctx.strokeStyle = '#a89468'; ctx.lineWidth = 10; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, 320); ctx.quadraticCurveTo(460, 280, 920, 340); ctx.stroke(); // 中山道
+  ctx.beginPath(); ctx.moveTo(300, 305); ctx.quadraticCurveTo(250, 450, 180, 640); ctx.stroke(); // 北国/伊勢街道
+  ctx.fillStyle = '#6a5a3a'; ctx.font = '11px serif';
+  ctx.fillText('中山道', 60, 310);
+  ctx.fillText('伊勢街道', 215, 500);
+  ctx.font = 'bold 30px serif'; ctx.fillStyle = 'rgba(90,74,48,0.25)';
+  ctx.fillText('関 ヶ 原', 390, 600);
+
+  // 移動命令の矢印
+  for (const v of units) {
+    if (v.routed || !v.order) continue;
+    const t = v.order.type === 'attack' ? v.order.target : v.order;
+    ctx.strokeStyle = 'rgba(90,74,48,0.45)'; ctx.lineWidth = 1.5;
+    ctx.setLineDash([4,4]);
+    ctx.beginPath(); ctx.moveTo(v.x, v.y); ctx.lineTo(t.x, t.y); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // 部隊
+  for (const v of units) {
+    if (v.routed) continue;
+    const rad = Math.max(9, Math.sqrt(v.troops) / 7);
+    const col = v.side === 'E' ? '#b03028' : '#2858a8';
+    ctx.beginPath(); ctx.arc(v.x, v.y, rad, 0, 7);
+    ctx.fillStyle = v.wait ? shade(col) : col;
+    ctx.fill();
+    ctx.lineWidth = v === selected ? 3.5 : 1.5;
+    ctx.strokeStyle = v === selected ? '#f0d060' : '#1a1612';
+    ctx.stroke();
+    if (v.hq) { // 大将印
+      ctx.fillStyle = '#f0d060'; ctx.font = 'bold 13px serif';
+      ctx.fillText('★', v.x - 6, v.y + 5);
+    }
+    if (v.wait) {
+      ctx.fillStyle = '#fff'; ctx.font = '11px serif';
+      ctx.fillText('？', v.x - 3, v.y + 4);
+    }
+    // 名前と兵力
+    ctx.font = 'bold 12px serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(200,189,154,0.85)';
+    ctx.strokeText(v.name, v.x, v.y - rad - 6);
+    ctx.fillStyle = '#2a241c';
+    ctx.fillText(v.name, v.x, v.y - rad - 6);
+    ctx.font = '10px serif'; ctx.fillStyle = '#4a3a24';
+    ctx.fillText(v.troops.toLocaleString(), v.x, v.y + rad + 12);
+    ctx.textAlign = 'left';
+    // 士気バー
+    const mw = 30, mx = v.x - mw/2, my = v.y + rad + 16;
+    ctx.fillStyle = '#5a4a30'; ctx.fillRect(mx, my, mw, 3);
+    ctx.fillStyle = v.morale > 50 ? '#5a9040' : '#c0a030';
+    ctx.fillRect(mx, my, mw * Math.max(0, Math.min(1, v.morale/100)), 3);
+  }
+
+  function mountain(x, y, r, label) {
+    const g = ctx.createRadialGradient(x, y, 10, x, y, r);
+    g.addColorStop(0, '#7a8a5a'); g.addColorStop(1, 'rgba(122,138,90,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    ctx.fillStyle = '#4a5a35'; ctx.font = 'bold 13px serif';
+    ctx.textAlign = 'center'; ctx.fillText(label, x, y - r * 0.45); ctx.textAlign = 'left';
+  }
+  function shade(c) {
+    return c === '#b03028' ? '#8a5a55' : '#5a6a8a';
+  }
+}
+</script>
+</body>
+</html>
